@@ -75,5 +75,9 @@ done
 
 [ -s "$systemd_dir/cpu-limit.service.d/quota.conf" ] || fail "CPU quota drop-in is missing"
 [ -s "$systemd_dir/bandwidth_occupier.timer.d/interval.conf" ] || fail "bandwidth timer drop-in is missing"
+grep -qx 'OnBootSec=15min' "$systemd_dir/bandwidth_occupier.timer.d/interval.conf" || fail "bandwidth timer drop-in must re-declare OnBootSec after the reset"
+grep -qx 'OnUnitActiveSec=45min' "$systemd_dir/bandwidth_occupier.timer.d/interval.conf" || fail "bandwidth timer drop-in interval is missing"
+[ -s "$systemd_dir/bandwidth_occupier-watchdog.service" ] || fail "bandwidth watchdog service is missing"
+grep -qx 'OnCalendar=\*:0/10' "$systemd_dir/bandwidth_occupier-watchdog.timer" || fail "bandwidth watchdog timer needs a wall-clock trigger"
 
 printf '%s\n' "Remote installer download regression passed"

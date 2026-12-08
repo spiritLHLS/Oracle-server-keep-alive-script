@@ -23,6 +23,7 @@ LOG_DIR=${OALIVE_LOG_DIR:-/var/log/oalive}
 RUN_DIR=${OALIVE_RUN_DIR:-${TMPDIR:-/tmp}}
 LOG_FILE=${BANDWIDTH_LOG_FILE:-$LOG_DIR/bandwidth_occupier.log}
 LOCK_DIR=$RUN_DIR/oalive-bandwidth.lock
+STATE_DIR=${OALIVE_STATE_DIR:-/var/lib/oalive}
 LOG_MAX_BYTES=${OALIVE_LOG_MAX_BYTES:-131072}
 
 BANDWIDTH_MODE=${BANDWIDTH_MODE:-wget}
@@ -123,6 +124,12 @@ acquire_lock() {
 
   log "无法创建带宽锁目录 / Failed to create bandwidth lock directory: $LOCK_DIR"
   exit 1
+}
+
+# Persist the start time so the systemd watchdog can detect a stalled timer after reboots.
+record_start() {
+  [ -d "$STATE_DIR" ] || mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+  date '+%s' >"$STATE_DIR/bandwidth.last" 2>/dev/null || true
 }
 
 cleanup() {
@@ -558,6 +565,7 @@ if [ "${OALIVE_LIBRARY_MODE:-0}" != 1 ]; then
 
   normalize_settings
   acquire_lock
+  record_start
   trap terminate INT TERM
   trap cleanup EXIT
 

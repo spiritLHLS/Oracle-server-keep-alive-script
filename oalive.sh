@@ -463,10 +463,41 @@ EOF
   [ -s "$SYSTEMD_DIR/cpu-limit.service.d/quota.conf" ] || return 1
   cat >"$SYSTEMD_DIR/bandwidth_occupier.timer.d/interval.conf" <<EOF
 [Timer]
+# An empty On*Sec= line resets all monotonic timers (including OnBootSec from the
+# main unit), so OnBootSec must be re-declared; it re-anchors OnUnitActiveSec after reboot.
+OnBootSec=
+OnBootSec=15min
 OnUnitActiveSec=
 OnUnitActiveSec=${BANDWIDTH_INTERVAL_MINUTES}min
 EOF
   [ -s "$SYSTEMD_DIR/bandwidth_occupier.timer.d/interval.conf" ] || return 1
+
+  # Wall-clock fallback: it has no runtime anchor, so it still works if the main timer is stranded.
+  cat >"$SYSTEMD_DIR/bandwidth_occupier-watchdog.service" <<EOF
+[Unit]
+Description=Oracle keep-alive bandwidth timer watchdog
+
+[Service]
+Type=oneshot
+User=root
+Environment=OALIVE_CONFIG=$CONFIG_FILE
+Environment=OALIVE_ENABLED_CONFIG=$ENABLED_FILE
+ExecStart=/bin/sh $INSTALL_DIR/oalive-cron-runner.sh bandwidth-watchdog
+EOF
+  cat >"$SYSTEMD_DIR/bandwidth_occupier-watchdog.timer" <<EOF
+[Unit]
+Description=Check that the bandwidth occupier timer is still firing
+
+[Timer]
+OnCalendar=*:0/10
+AccuracySec=1min
+Unit=bandwidth_occupier-watchdog.service
+
+[Install]
+WantedBy=timers.target
+EOF
+  [ -s "$SYSTEMD_DIR/bandwidth_occupier-watchdog.service" ] || return 1
+  [ -s "$SYSTEMD_DIR/bandwidth_occupier-watchdog.timer" ] || return 1
 
   if [ "$CPU_ENABLED" = 1 ]; then
     systemd_enable_restart cpu-limit.service || warn "CPU服务启动失败，请查看日志" "Failed to start CPU service, please check logs"
@@ -484,7 +515,10 @@ EOF
     systemctl daemon-reload
     systemctl enable bandwidth_occupier.timer >/dev/null 2>&1 || true
     systemctl restart bandwidth_occupier.timer || warn "带宽定时器启动失败，请查看日志" "Failed to start bandwidth timer, please check logs"
+    systemctl enable bandwidth_occupier-watchdog.timer >/dev/null 2>&1 || true
+    systemctl restart bandwidth_occupier-watchdog.timer || warn "带宽定时器看门狗启动失败，请查看日志" "Failed to start bandwidth timer watchdog, please check logs"
   else
+    systemd_stop_disable bandwidth_occupier-watchdog.timer
     systemd_stop_disable bandwidth_occupier.timer
     systemd_stop_disable bandwidth_occupier.service
   fi
@@ -785,12 +819,15 @@ uninstall() {
   if command -v systemctl >/dev/null 2>&1; then
     systemd_stop_disable cpu-limit.service
     systemd_stop_disable memory-limit.service
+    systemd_stop_disable bandwidth_occupier-watchdog.timer
     systemd_stop_disable bandwidth_occupier.timer
     systemd_stop_disable bandwidth_occupier.service
     rm -rf "$SYSTEMD_DIR/cpu-limit.service" \
       "$SYSTEMD_DIR/memory-limit.service" \
       "$SYSTEMD_DIR/bandwidth_occupier.service" \
       "$SYSTEMD_DIR/bandwidth_occupier.timer" \
+      "$SYSTEMD_DIR/bandwidth_occupier-watchdog.service" \
+      "$SYSTEMD_DIR/bandwidth_occupier-watchdog.timer" \
       "$SYSTEMD_DIR/cpu-limit.service.d" \
       "$SYSTEMD_DIR/bandwidth_occupier.timer.d"
     systemctl daemon-reload >/dev/null 2>&1 || true

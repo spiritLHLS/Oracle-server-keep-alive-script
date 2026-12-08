@@ -66,7 +66,7 @@ sh oalive.sh --update
 - CPU：默认使用 POSIX 兼容占用逻辑，按“单核配额百分比”工作；2 到 4 核机器默认 `核心数 * 20%`，其他机器默认 `25%`。在 systemd 环境会再写入 `CPUQuota` 做双重限制。
 - 内存：默认目标为总内存 `25%`，每轮占用 300 秒、休息 300 秒。会读取 Linux `/proc/meminfo` 或 BSD `sysctl` 指标，并按临时目录可用空间限幅。
 - 带宽：默认每 45 分钟触发一次，最长下载 6 分钟，速率按测速结果的 30%。下载源使用多个普通静态测试文件逐个探测；源全部不可用时跳过本轮并等待下次调度，不会反复请求失效的特殊下载地址。自定义模式可直接指定 Mbps、时长、间隔和下载源。
-- 调度：systemd 环境安装 `cpu-limit.service`、`memory-limit.service`、`bandwidth_occupier.timer`；cron 环境安装 `oalive-cron-runner.sh` 监督器。
+- 调度：systemd 环境安装 `cpu-limit.service`、`memory-limit.service`、`bandwidth_occupier.timer`（另有 `bandwidth_occupier-watchdog.timer` 每 10 分钟兜底检查，重启后定时器失效时会自动拉起任务）；cron 环境安装 `oalive-cron-runner.sh` 监督器。
 - 安全：所有任务都有原子目录锁，避免并发重入；卸载时按锁和精确脚本路径停止任务，不再靠模糊进程名匹配。
 - 日志：日志写入 `/var/log/oalive`，单文件默认 128 KiB 自动轮转到 `.1`。
 
@@ -107,7 +107,7 @@ systemd:
 ```sh
 systemctl daemon-reload
 systemctl restart cpu-limit.service memory-limit.service
-systemctl restart bandwidth_occupier.timer
+systemctl restart bandwidth_occupier.timer bandwidth_occupier-watchdog.timer
 ```
 
 cron:

@@ -63,7 +63,7 @@ sh oalive.sh --update
 - CPU: Uses a POSIX-native workload loop by default. On 2 to 4 cores, default quota is `cores * 20%`; otherwise default is `25%`. On systemd hosts, `CPUQuota` is also written as a second limit.
 - Memory: Target is `25%` of total memory by default, with 300 seconds hold and 300 seconds rest. It reads Linux `/proc/meminfo` or BSD `sysctl`, and limits allocation by writable temp space.
 - Bandwidth: Runs every 45 minutes by default, downloads for up to 6 minutes, and uses 30% of measured bandwidth. It probes several ordinary static test files and skips the run when every source is unavailable instead of retrying a broken special download endpoint. Custom mode supports fixed Mbps, duration, interval, and source selection.
-- Scheduler: systemd hosts install `cpu-limit.service`, `memory-limit.service`, and `bandwidth_occupier.timer`; cron hosts install `oalive-cron-runner.sh` supervisor.
+- Scheduler: systemd hosts install `cpu-limit.service`, `memory-limit.service`, and `bandwidth_occupier.timer` (plus `bandwidth_occupier-watchdog.timer`, a 10-minute wall-clock fallback that restarts the task if the timer is ever stranded after a reboot); cron hosts install `oalive-cron-runner.sh` supervisor.
 - Safety: Atomic directory locks are used in all tasks to avoid duplicate runs. Uninstall stops tasks by lock and exact script path instead of fuzzy process matching.
 - Logging: Logs go to `/var/log/oalive`; each file rotates at 128 KiB by default.
 - Runtime messages: Installer, status, error, and runtime logs include both Chinese and English text.
@@ -105,7 +105,7 @@ systemd:
 ```sh
 systemctl daemon-reload
 systemctl restart cpu-limit.service memory-limit.service
-systemctl restart bandwidth_occupier.timer
+systemctl restart bandwidth_occupier.timer bandwidth_occupier-watchdog.timer
 ```
 
 cron:

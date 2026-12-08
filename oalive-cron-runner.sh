@@ -34,6 +34,8 @@ BANDWIDTH_INTERVAL_MINUTES=${BANDWIDTH_INTERVAL_MINUTES:-45}
 CPU_SCRIPT=${CPU_SCRIPT:-/usr/local/bin/cpu-limit.sh}
 MEMORY_SCRIPT=${MEMORY_SCRIPT:-/usr/local/bin/memory-limit.sh}
 BANDWIDTH_SCRIPT=${BANDWIDTH_SCRIPT:-/usr/local/bin/bandwidth_occupier.sh}
+SYSTEMCTL=${OALIVE_SYSTEMCTL:-systemctl}
+UPTIME_FILE=${OALIVE_UPTIME_FILE:-/proc/uptime}
 
 is_uint() {
   case ${1:-} in
@@ -158,9 +160,46 @@ run_bandwidth_if_due() {
   nohup /bin/sh "$BANDWIDTH_SCRIPT" >/dev/null 2>&1 &
 }
 
+# systemd safety net: if the bandwidth timer is stranded (e.g. lost anchor after a reboot),
+# start the service once the last run is older than the interval plus a grace period.
+bandwidth_watchdog() {
+  [ "$BANDWIDTH_ENABLED" = 1 ] || return 0
+  command -v "$SYSTEMCTL" >/dev/null 2>&1 || return 0
+
+  is_uint "$BANDWIDTH_INTERVAL_MINUTES" || BANDWIDTH_INTERVAL_MINUTES=45
+  [ "$BANDWIDTH_INTERVAL_MINUTES" -ge 1 ] || BANDWIDTH_INTERVAL_MINUTES=45
+  due_seconds=$((BANDWIDTH_INTERVAL_MINUTES * 60 + 300))
+
+  # Give the regular OnBootSec trigger the first chance after boot.
+  uptime_s=$(sed -n '1s/[. ].*//p' "$UPTIME_FILE" 2>/dev/null || true)
+  is_uint "$uptime_s" && [ "$uptime_s" -lt 1200 ] && return 0
+
+  now_s=$(date '+%s' 2>/dev/null || echo 0)
+  is_uint "$now_s" || now_s=0
+  [ "$now_s" -eq 0 ] && return 0
+  last=0
+  [ -r "$STATE_DIR/bandwidth.last" ] && last=$(sed -n '1p' "$STATE_DIR/bandwidth.last" 2>/dev/null || echo 0)
+  is_uint "$last" || last=0
+
+  # A stamp in the future (clock jump) counts as stale.
+  [ "$last" -le "$now_s" ] && [ $((now_s - last)) -lt "$due_seconds" ] && return 0
+  lock_pid_alive bandwidth && return 0
+  case $("$SYSTEMCTL" is-active bandwidth_occupier.service 2>/dev/null) in
+    active|activating) return 0 ;;
+  esac
+
+  log "带宽定时器未按期触发，兜底启动 / Bandwidth timer did not fire on schedule, starting service as fallback"
+  "$SYSTEMCTL" start --no-block bandwidth_occupier.service
+}
+
 case ${1:-tick} in
   --help|-h)
-    printf '%s\n' "Usage: sh oalive-cron-runner.sh [tick|--check]"
+    printf '%s\n' "Usage: sh oalive-cron-runner.sh [tick|bandwidth-watchdog|--check]"
+    exit 0
+    ;;
+  bandwidth-watchdog)
+    ensure_dirs
+    bandwidth_watchdog
     exit 0
     ;;
   --check)
